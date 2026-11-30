@@ -1,19 +1,38 @@
 import Utilities.Message;
-import Utilities.Topics
-import java.util.ArrayDeque;
-import java.util.Arrays;
-import java.util.OptionalInt;
+import Utilities.Protocol;
+import Utilities.Topics;
+
+import java.io.*;
+import java.net.ConnectException;
+import java.net.Socket;
+import java.sql.SQLOutput;
+import java.util.*;
 
 public class CabinCalls
 {
+	/*
+	Software Bus connection parts
+	 */
+	private final Socket socket;
+	private final InputStream in;
+	private final OutputStream out;
+	private final boolean closed = false;
+	private final Object lock = new Object(); //locks bus so only one request/reply at a time
 	public static final int NUM_CARS = 4;
 	public static final int NUM_FLOORS = 10;
 	public static final int MIN_FLOOR = 1;
 	public static final int MAX_FLOOR = NUM_FLOORS;
-	public static final int TOPIC_CABIN_CALL = 0X00; //todo need to define since its not in message catalog
-	private static final int TOPIC_CLEAR_BUTTONS = 0x00 //todo this too
-	private static int payloadFloor=0;
-	private CCBus bus; //todo needs to become T03 software bus
+	private static final int RETRY_TIMEOUT = 5; //ms
+	private static final int RETRY_ATTEMPTS = 5;
+
+	/*
+	Messages (T03 Catalog):
+	subtopic: elevator # (1-4)
+	payload byte 1 = floor # (1-10)
+	in: Topics.CABIN_CALL
+	out: Topics.CLEAR_BUTTONS
+	 */
+	private static final int PAYLOAD_FLOOR = 1;
 	private final ArrayDeque<Integer>[] pendingCalls;
 	private final boolean[][] lit;
 
@@ -24,15 +43,20 @@ public class CabinCalls
 	private final boolean[] keyInserted;
 	private final boolean[] buzzerOn;
 
-	public CabinCalls(CCBus bus)
+	/**
+	 * Connects to the Software Bus, registers with it, and subscribes to CABIN_CALL
+	 * for each cabin, then starts polling for button request
+	 * @param host - host of bus
+	 * @param port - port of bus
+	 * @throws IOException if bus fails to connect.  There's a 5s retry timeout.
+	 */
+	public CabinCalls(String host, int port) throws IOException
 	{
-		this.bus = bus;
 		this.pendingCalls = new ArrayDeque[NUM_CARS +1];
 		this.lit = new boolean[NUM_CARS+1][NUM_FLOORS+1];
 		this.gui = new ElevatorPanelGUI[NUM_CARS+1];
 		this.keyInserted = new boolean[NUM_CARS +1];
 		this.buzzerOn = new boolean[NUM_CARS+1];
-
 
 		for(int i = 1; i <= NUM_CARS; i++)
 		{
@@ -43,8 +67,36 @@ public class CabinCalls
 							on -> setBuzzerOn(cabin, on));
 			pendingCalls[i] = new ArrayDeque<>();
 		}
+		socket = connect(host,port);
+		try
+		{
+			socket.setSoTimeout(5000);
+			in = socket.getInputStream();
+			out = socket.getOutputStream();
 
-		//todo subscribe to bus
+			Protocol.writeMessage(out, Message.of(Protocol.REGISTER,0,0));
+
+			Message reply = Protocol.readMessage(in); //immediatly read reply
+
+			if (reply == null || reply.subtopic() == 0)
+			{
+				throw new IOException("Bus registration failed!");
+			}
+
+			for(int i = 1; i < NUM_CARS; i++)
+			{
+				Protocol.writeMessage(out, Message.of(Protocol.SUBSCRIBE, Topics.CABIN_CALL, i));
+			}
+		}
+		catch (IOException e)
+		{
+			socket.close();
+			throw e;
+		}
+
+		Thread poller = new Thread(this::pollBus, "cabin-calls-bus");
+		poller.setDaemon(true);
+		poller.start();
 	}
 
 	/**
@@ -73,8 +125,7 @@ public class CabinCalls
 		checkCabin(cabin);
 		checkFloor(floor);
 		lit[cabin][floor] = false;
-
-//		gui[cabin].setFloorButtonStatus(floor,false);
+		gui[cabin].setFloorButtonStatus(floor,false);
 		pendingCalls[cabin].remove(Integer.valueOf(floor));
 		publishClear(cabin,floor);
 	}
@@ -99,8 +150,8 @@ public class CabinCalls
 
 	public synchronized void addMessage(Message m) //todo message comes from T03 bus, need ot integrate
 	{
-		int cabin = m.subtopic;
-		int floor = m.bodyByte(payloadFloor);
+		int cabin = m.subtopic();
+		int floor = m.payload(PAYLOAD_FLOOR);
 
 		if(!verifyCabin(cabin) || !verifyFloor(floor))
 		{
@@ -112,32 +163,30 @@ public class CabinCalls
 			return; //request already exists, no need to add agian
 		}
 
-		lit[cabin][floor] = true; //button remains lit
-		pendingCalls[cabin].add(floor); //floor is added to queue of requests to service.
+		registerPress(cabin,floor); //will ignore if already lit, otherwise light button and queue
 	}
 
 	private boolean verifyCabin(int cabin)
 	{
-		if(cabin < 1 || cabin > NUM_CARS)
-		{
-			return false;
-		}
-		return true;
+		return cabin >= 1 && cabin <= NUM_CARS;
 	}
 
 	private boolean verifyFloor(int floor)
 	{
-		if(floor<1 || floor > NUM_FLOORS)
-		{
-			return false;
-		}
-		return true;
+		return floor >= MIN_FLOOR && floor <= MAX_FLOOR;
 	}
 
-	/**
+	/*
 	 * T02 Passenger Facing Devices- Elevator Panel Code
 	 */
 
+	/**
+	 * From T02 Elevator Panel
+	 * True if floor button in this cabin is lit
+	 * @param cabin
+	 * @param floor
+	 * @return - true if lit false if not.
+	 */
 	public synchronized boolean btnPressed(int cabin, int floor)
 	{
 		checkCabin(cabin);
@@ -145,6 +194,12 @@ public class CabinCalls
 		return lit[cabin][floor];
 	}
 
+	/**
+	 * From T02 Elevator Panel
+	 * Changes the status of the key (Called by gui, puts system in manager/manual mode)
+	 * @param cabin
+	 * @param inserted
+	 */
 	public synchronized void setKeyInserted(int cabin, boolean inserted)
 	{
 		checkCabin(cabin);
@@ -152,6 +207,11 @@ public class CabinCalls
 		gui[cabin].setKeyInserted(inserted);
 	}
 
+	/**
+	 * From T02 Elevator Panel
+	 * Ding for the door opening
+	 * @param cabin
+	 */
 	public void ding(int cabin)
 	{
 		checkCabin(cabin);
@@ -159,6 +219,11 @@ public class CabinCalls
 		gui[cabin].flashBuzzerImage();
 	}
 
+	/**
+	 * From T02 Elevator Panel
+	 * start the buzzer
+	 * @param cabin
+	 */
 	public synchronized void playBuzz(int cabin)
 	{
 		checkCabin(cabin);
@@ -169,6 +234,11 @@ public class CabinCalls
 		gui[cabin].setBuzzerActive(true);
 	}
 
+	/**
+	 * From T02 Elevator Panel
+	 * Stops the buzzer.
+	 * @param cabin
+	 */
 	public synchronized void stopBuzz(int cabin)
 	{
 		checkCabin(cabin);
@@ -179,12 +249,24 @@ public class CabinCalls
 		gui[cabin].setBuzzerActive(false);
 	}
 
+	/**
+	 * From T02 Elevator Panel
+	 * tru if the cabins buzzer is on.
+	 * @param cabin
+	 * @return
+	 */
 	public synchronized boolean isBuzzerOn(int cabin)
 	{
 		checkCabin(cabin);
 		return buzzerOn[cabin];
 	}
 
+	/**
+	 * From T02 Elevator Panel
+	 * show the cabins current floor.
+	 * @param cabin
+	 * @param newFloor
+	 */
 	public void updateFloorDisplay(int cabin, int newFloor)
 	{
 		checkCabin(cabin);
@@ -192,20 +274,38 @@ public class CabinCalls
 		gui[cabin].updateFloorDisplay(newFloor);
 	}
 
+	/**
+	 * From T02 Elevator Panel
+	 * show cabins direction.
+	 * @param cabin
+	 * @param newDirection
+	 */
 	public void updateDirDisplay(int cabin, Direction newDirection)
 	{
 		checkCabin(cabin);
 		gui[cabin].setDirection(Objects.requireNonNull(newDirection, "Direction cannot be null."));
 	}
 
+	/**
+	 *From T02 Elevator Panel.
+	 * called by GUI when passenger presses floor button.
+	 * @param cabin
+	 * @param floor
+	 */
 	private synchronized void pressFloorButton(int cabin, int floor)
 	{
 		checkFloor(floor);
 		registerPress(cabin, floor);
 		// The bus may echo this back to onMessage; the lit check there ignores the repeat.
-		bus.publish(new Message(TOPIC_CABIN_CALL, cabin, (byte) floor));
+		publish(Message.cabinCall(cabin,floor));
 	}
 
+	/**
+	 * From T02 Elevator Panel
+	 * Called by GUI to toggle buzzer.
+	 * @param cabin
+	 * @param on
+	 */
 	private void setBuzzerOn(int cabin, boolean on)
 	{
 		if (on) {
@@ -215,6 +315,12 @@ public class CabinCalls
 		}
 	}
 
+	/**
+	 * Shared by GUI presses and bus presses
+	 * Light the buttion and queues it to manager.
+	 * @param cabin
+	 * @param floor
+	 */
 	private void registerPress(int cabin, int floor)
 	{
 		if (lit[cabin][floor]) {
@@ -225,21 +331,12 @@ public class CabinCalls
 		pendingCalls[cabin].add(floor);
 	}
 
-	// Bus callback: runs on the bus's thread, hence synchronized.
-	private synchronized void onMessage(Message m)
-	{
-		int cabin = m.subtopic();
-		int floor = m.bodyByte(PAYLOAD_FLOOR);
-		if (cabin < 1 || cabin > NUM_CARS || floor < 1 || floor > NUM_FLOORS) {
-			return; // malformed message: ignore
-		}
-		registerPress(cabin, floor);
-	}
-
 	private void publishClear(int cabin, int floor)
 	{
-		bus.publish(new Message(TOPIC_CLEAR_BUTTONS, cabin, (byte) floor));
+		publish(Message.clearButtons(cabin,floor));
 	}
+
+
 	// check that the cabin number is valid
 	private static void checkCabin(int cabin)
 	{
@@ -257,4 +354,75 @@ public class CabinCalls
 		}
 	}
 
+	/*
+	Software Bus Connection
+	 */
+
+	private static Socket connect(String host, int port) throws IOException
+	{
+		for (int i = 1; i < RETRY_ATTEMPTS; i ++)
+		{
+			try
+			{
+				return new Socket(host,port);
+			}
+			catch (ConnectException e)
+			{
+				if(i == RETRY_ATTEMPTS)
+				{
+					throw e;
+				}
+			}
+		}
+		return null; //TODO bad.
+	}
+
+	private void publish(Message m)
+	{
+		synchronized (lock)
+		{
+			try
+			{
+				Protocol.writeMessage(out,m);
+			} catch (IOException e) {
+				throw new UncheckedIOException("Write Failed",e);
+			}
+		}
+	}
+
+	private void pollBus()
+	{
+		try
+		{
+			while(!closed) {
+				for (int i = 1; i <= NUM_CARS; i++)
+				{
+					while(true)
+					{
+						Message m;
+						synchronized (lock)
+						{
+							Protocol.writeMessage(out,Message.of(Protocol.GET, Topics.CABIN_CALL, i));
+							m = Protocol.readMessage(in);
+						}
+						if(m ==null)
+						{
+							throw new EOFException("Connection to bus is closed");
+						}
+						if(m.topic() == Protocol.NO_MESSAGE)
+						{
+							break;
+						}
+					}
+				}
+			}
+		} catch (IOException e)
+		{
+			if(!closed)
+			{
+				System.out.println("Lost Software bus!!");
+				System.exit(1);
+			}
+		}
+	}
 }
