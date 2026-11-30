@@ -83,7 +83,7 @@ public class CabinCalls
 				throw new IOException("Bus registration failed!");
 			}
 
-			for(int i = 1; i < NUM_CARS; i++)
+			for(int i = 1; i <= NUM_CARS; i++)
 			{
 				Protocol.writeMessage(out, Message.of(Protocol.SUBSCRIBE, Topics.CABIN_CALL, i));
 			}
@@ -360,7 +360,7 @@ public class CabinCalls
 
 	private static Socket connect(String host, int port) throws IOException
 	{
-		for (int i = 1; i < RETRY_ATTEMPTS; i ++)
+		for (int i = 1; i <= RETRY_ATTEMPTS; i ++)
 		{
 			try
 			{
@@ -374,7 +374,7 @@ public class CabinCalls
 				}
 			}
 		}
-		return null; //TODO bad.
+		throw new ConnectException("Cannot reach the Software Bus at " + host + ":" + port);
 	}
 
 	private void publish(Message m)
@@ -413,9 +413,14 @@ public class CabinCalls
 						{
 							break;
 						}
+						addMessage(m); //a press from another device: light the button and queue it
 					}
 				}
+				Thread.sleep(20); //don't spin
 			}
+		} catch (InterruptedException e)
+		{
+			Thread.currentThread().interrupt();
 		} catch (IOException e)
 		{
 			if(!closed)
