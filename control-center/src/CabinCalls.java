@@ -142,7 +142,7 @@ public class CabinCalls
 			Arrays.fill(lit[i], false);
 			for (int j = 1; j <= NUM_FLOORS; j++)
 			{
-				gui[j].setFloorButtonStatus(j, false);
+				gui[i].setFloorButtonStatus(j, false);
 				publishClear(i,j);
 			}
 		}

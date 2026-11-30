@@ -67,7 +67,7 @@ public class CCTest {
 
         FakeElevators() {
             for (int car = 1; car <= CARS; car++) {
-                status[car] = new CCManager.Status(1, false, false, false);
+                status[car] = new CCManager.Status(1, false, false, false, true);
             }
         }
 
@@ -91,12 +91,18 @@ public class CCTest {
     // a car reports: stopped or moving, and its floor
     static void car(int car, boolean stopped, int floor) {
         CCManager.Status old = elevators.status[car];
-        elevators.status[car] = new CCManager.Status(floor, stopped, old.obstructed(), old.overweight());
+        elevators.status[car] = new CCManager.Status(floor, stopped, old.obstructed(), old.overweight(), old.inService());
     }
 
     static void sensors(int car, boolean obstructed, boolean overweight) {
         CCManager.Status old = elevators.status[car];
-        elevators.status[car] = new CCManager.Status(old.floor(), old.stopped(), obstructed, overweight);
+        elevators.status[car] = new CCManager.Status(old.floor(), old.stopped(), obstructed, overweight, old.inService());
+    }
+
+    // the operator takes a car out of service, or puts it back
+    static void inService(int car, boolean on) {
+        CCManager.Status old = elevators.status[car];
+        elevators.status[car] = new CCManager.Status(old.floor(), old.stopped(), old.obstructed(), old.overweight(), on);
     }
 
     static void cabinButton(int car, int floor) {
@@ -284,6 +290,88 @@ public class CCTest {
         car(1, true, 8);
         step();
         check("then service car 1 -> floor 3", has(m, "service 1 3"));
+
+        System.out.println("\nSetup: every car finishes its trip, then stands idle at floors 3, 5, 8, 10, all in service");
+        car(1, true, 3);
+        car(2, true, 6);
+        car(3, true, 2);
+        car(4, true, 8);
+        step();
+        for (int c = 1; c <= CARS; c++) {
+            car(c, true, floors[c]);
+            sensors(c, false, false);
+            inService(c, true);
+        }
+        step();
+
+        System.out.println("\nTEST 16: car 1 is out of service -> hall button floor 2 goes to car 2, not the closer car 1");
+        m = mark();
+        inService(1, false);
+        hallButton(2, CCManager.Direction.UP);
+        step();
+        check("service car 2 -> floor 2", has(m, "service 2 2"));
+        check("nothing sent to car 1", !has(m, "service 1 2"));
+        car(2, true, 2);
+        step();
+        car(2, true, 5);
+        inService(1, true);
+
+        System.out.println("\nTEST 17: car 1 goes out of service on a trip -> it finishes that trip, gives up its other stops");
+        m = mark();
+        cabinButton(1, 4);
+        step();
+        check("service car 1 -> floor 4", has(m, "service 1 4"));
+        sensors(2, true, false);
+        sensors(3, true, false);
+        sensors(4, true, false);
+        hallButton(9, CCManager.Direction.UP);   // only car 1 can take it
+        cabinButton(1, 7);
+        step();
+        sensors(2, false, false);
+        sensors(3, false, false);
+        sensors(4, false, false);
+        car(1, false, 3);                         // car 1 is on its way to floor 4
+        inService(1, false);
+        step();
+        check("hall button floor 9 goes to car 3", has(m, "service 3 9"));
+        check("not to car 1", !has(m, "service 1 9"));
+        check("cabin button 7 in car 1 is cleared", has(m, "resetButton 1 7"));
+        check("car 1 is not sent to floor 7", !has(m, "service 1 7"));
+        car(1, true, 4);
+        step();
+        check("car 1 still finishes floor 4 (button cleared)", has(m, "resetButton 1 4"));
+        car(3, true, 9);
+        step();
+
+        System.out.println("\nTEST 18: car 1 stops before its floor while out of service -> the trip is given up, back in service it works");
+        inService(1, true);
+        m = mark();
+        cabinButton(1, 6);
+        step();
+        check("service car 1 -> floor 6", has(m, "service 1 6"));
+        car(1, false, 5);
+        inService(1, false);
+        step();
+        car(1, true, 5);                          // it halted at floor 5, not floor 6
+        step();
+        check("floor 6 button is cleared", has(m, "resetButton 1 6"));
+        inService(1, true);
+        cabinButton(1, 8);
+        step();
+        check("service car 1 -> floor 8 (it is not stuck)", has(m, "service 1 8"));
+        car(1, true, 8);
+        step();
+
+        System.out.println("\nTEST 19: a cabin button in an out-of-service car is cleared and never sent");
+        inService(1, false);
+        m = mark();
+        cabinButton(1, 2);
+        step();
+        check("resetButton car 1 floor 2", has(m, "resetButton 1 2"));
+        check("no service sent", !has(m, "service 1 2"));
+        inService(1, true);
+        step();
+        check("still not sent after it is back in service", !has(m, "service 1 2"));
 
         System.out.println();
         System.out.println(failures == 0 ? "ALL TESTS PASSED" : failures + " CHECK(S) FAILED");

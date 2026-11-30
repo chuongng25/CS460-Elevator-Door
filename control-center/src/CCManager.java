@@ -16,8 +16,8 @@ public class CCManager {
 
     public record HallRequest(int floor, Direction direction) { }
 
-    // what the Manager can see of one elevator
-    public record Status(int floor, boolean stopped, boolean obstructed, boolean overweight) { }
+    // what the Manager can see of one elevator (inService = false when the operator took it out of service)
+    public record Status(int floor, boolean stopped, boolean obstructed, boolean overweight, boolean inService) { }
 
     public interface FireAlarmApi {
         boolean isFireDetected();
@@ -118,6 +118,12 @@ public class CCManager {
         for (HallRequest r : floorPanels.getNewRequests()) {
             handleHallRequest(r);
         }
+        for (int car = 1; car <= CARS; car++) {
+            handleElevatorEvent(car);
+        }
+        for (int car = 1; car <= CARS; car++) {
+            releaseOutOfService(car);
+        }
         for (HallRequest r : new ArrayList<>(waiting)) {   // retry the ones that had no elevator
             int car = selectElevator(r);
             if (car != 0) {
@@ -126,18 +132,16 @@ public class CCManager {
             }
         }
         for (int car = 1; car <= CARS; car++) {
-            handleElevatorEvent(car);
-        }
-        for (int car = 1; car <= CARS; car++) {
             sendElevator(car);
         }
     }
 
     // a button pressed inside an elevator: the passenger already chose, so it goes on that list
+    // (not when the elevator is out of service, or already stopped at that floor: the button is just cleared)
     public synchronized void handleCabinRequest(int car, int floor) {
         Status status = elevators.getStatus(car);
-        if (status.stopped() && status.floor() == floor) {
-            cabinCalls.resetButton(car, floor);   // already there
+        if (!status.inService() || (status.stopped() && status.floor() == floor)) {
+            cabinCalls.resetButton(car, floor);
         } else {
             findOrAddStop(car, floor).cabin = true;
         }
@@ -179,14 +183,14 @@ public class CCManager {
     }
 
     // the elevator for a hall request: a free one closest to the floor, else the closest one;
-    // a tie goes to the lower number. 0 = none is available (obstructed or overweight).
+    // a tie goes to the lower number. 0 = none is available (obstructed, overweight or out of service).
     public synchronized int selectElevator(HallRequest request) {
         int best = 0;
         boolean bestFree = false;
         int bestDistance = 0;
         for (int car = 1; car <= CARS; car++) {
             Status status = elevators.getStatus(car);
-            if (status.obstructed() || status.overweight()) {
+            if (!status.inService() || status.obstructed() || status.overweight()) {
                 continue;
             }
             boolean free = stops.get(car).isEmpty() && target[car] == 0;
@@ -203,7 +207,8 @@ public class CCManager {
     // if the elevator is available and not on its way to a stop, send it the next stop by the sweep rule
     public synchronized void sendElevator(int car) {
         Status status = elevators.getStatus(car);
-        if (target[car] != 0 || stops.get(car).isEmpty() || status.obstructed() || status.overweight()) {
+        if (target[car] != 0 || stops.get(car).isEmpty() || !status.inService()
+                || status.obstructed() || status.overweight()) {
             return;
         }
         // Sweep rule: keep going the same way to the nearest stop; when there is none, turn round.
@@ -218,6 +223,37 @@ public class CCManager {
         }
         target[car] = next.floor;
         elevators.service(car, next.floor);
+    }
+
+    // An elevator that is out of service gets no new orders. It gives up the stops it has not started:
+    // the hall requests on them go back to the waiting list for another elevator, and the cabin buttons
+    // are cleared. If it is still moving it finishes the trip it is on; if it has stopped, that trip is
+    // given up too. Once it is back in service it is an ordinary free elevator again.
+    private void releaseOutOfService(int car) {
+        Status status = elevators.getStatus(car);
+        if (status.inService()) {
+            return;
+        }
+        boolean keepTrip = target[car] != 0 && !status.stopped();
+        for (Stop s : new ArrayList<>(stops.get(car))) {
+            if (keepTrip && s.floor == target[car]) {
+                continue;
+            }
+            for (Direction d : s.hall) {
+                HallRequest r = new HallRequest(s.floor, d);
+                if (!waiting.contains(r)) {
+                    waiting.add(r);
+                }
+            }
+            if (s.cabin) {
+                cabinCalls.resetButton(car, s.floor);
+            }
+            stops.get(car).remove(s);
+        }
+        if (!keepTrip) {
+            target[car] = 0;
+            direction[car] = IDLE;
+        }
     }
 
     // on: stop everything, clear every button, send all elevators to floor 1 with the doors open.
