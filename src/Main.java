@@ -31,11 +31,11 @@ public class Main {
     static final long PAUSE_MS = 2500;    // pause before each test so the demo is easy to follow
     static final long HALF_WAY_MS = 2500; // about half of the 5 seconds the door takes to close
     static final long STEP_MS = 1000;     // pause between the numbered steps of tests 1 and 2
-    static final String[] STATE = {"CLOSED", "OPENING", "OPEN", "CLOSING"};
+    static final String[] STATE = {"CLOSED", "MOVING", "OPEN"};
 
-    static volatile int state = -1;       // last DOOR_STATE read from the bus
-    static volatile int blocked = -1;     // last DOOR_OBSTRUCTION read from the bus
-    static volatile byte[] obstructionMsg; // last DOOR_OBSTRUCTION message read from the bus
+    static volatile int state = -1;       // from DOOR_STATUS: 0 closed (P2), 1 moving (P1 and P2 both 0), 2 open (P1)
+    static volatile int blocked = -1;     // obstructed flag (P3) of the last DOOR_STATUS read from the bus
+    static volatile byte[] obstructionMsg; // last DOOR_STATUS message read from the bus
     static OutputStream out;
     static boolean client = false;        // --client: the door lives in the GUI, not in this program
     static DoorTwin twin;                 // our own door (not used with --client)
@@ -67,19 +67,17 @@ public class Main {
         Socket socket = new Socket(host, port);
         out = socket.getOutputStream();
         DataInputStream in = new DataInputStream(socket.getInputStream());
-        send(DoorBus.encode(DoorBus.SUBSCRIBE, DoorBus.TOPIC_DOOR_STATE, CAR));          // subscribe
-        send(DoorBus.encode(DoorBus.SUBSCRIBE, DoorBus.TOPIC_DOOR_OBSTRUCTION, CAR));
+        send(DoorBus.encode(DoorBus.SUBSCRIBE, DoorBus.TOPIC_DOOR_STATUS, CAR));          // subscribe
         Thread reader = new Thread(() -> {
             try {
                 while (true) {
-                    for (int topic : new int[]{DoorBus.TOPIC_DOOR_STATE, DoorBus.TOPIC_DOOR_OBSTRUCTION}) {
-                        send(DoorBus.encode(DoorBus.GET, topic, CAR));              // ask the bus for news
-                        byte[] msg = new byte[DoorBus.SIZE];
-                        in.readFully(msg);
-                        if (msg[0] == DoorBus.NO_MESSAGE) continue;                        // nothing new
-                        int v = (int) DoorBus.value(msg);
-                        if (topic == DoorBus.TOPIC_DOOR_STATE) state = v;
-                        else { blocked = v; obstructionMsg = msg; }
+                    send(DoorBus.encode(DoorBus.GET, DoorBus.TOPIC_DOOR_STATUS, CAR));      // ask the bus for news
+                    byte[] msg = new byte[DoorBus.SIZE];
+                    in.readFully(msg);
+                    if ((msg[0] & 0xFF) != DoorBus.NO_MESSAGE) {                            // otherwise nothing new
+                        state = DoorBus.payload(msg, 1) == 1 ? 2 : DoorBus.payload(msg, 2) == 1 ? 0 : 1;
+                        blocked = DoorBus.payload(msg, 3);
+                        obstructionMsg = msg;
                     }
                     Thread.sleep(20);
                 }
@@ -97,7 +95,7 @@ public class Main {
             System.exit(1);
         }
         System.out.println("Setup: opening the door");
-        send(DoorBus.encode(DoorBus.TOPIC_DOOR_COMMAND, CAR, 1));
+        send(DoorBus.doorCommand(CAR, true));
         waitFor(() -> state == 2);
         System.out.println("   door is OPEN\n");
 
@@ -107,10 +105,10 @@ public class Main {
         System.out.println(client ? "   1. sensor tripped in the GUI"
                                   : "   1. door side: hasObstruction() = " + door.hasObstruction());
         Thread.sleep(STEP_MS);
-        System.out.println("   2. door side published DOOR_OBSTRUCTION on the bus");
+        System.out.println("   2. door side published DOOR_STATUS (obstructed flag) on the bus");
         Thread.sleep(STEP_MS);
         waitFor(() -> blocked == 1);
-        System.out.println("   3. read from the bus: " + Arrays.toString(obstructionMsg) + "  (DOOR_OBSTRUCTION = " + blocked + ")");
+        System.out.println("   3. read from the bus: " + Arrays.toString(obstructionMsg) + "  (obstructed flag = " + blocked + ")");
         Thread.sleep(STEP_MS);
         System.out.println("   4. terminal: OBSTRUCTION DETECTED\n");
         Thread.sleep(STEP_MS);
@@ -119,15 +117,15 @@ public class Main {
 
         //test 2: close the door
         pause(); System.out.println("TEST 2: close the door");
-        byte[] close = DoorBus.encode(DoorBus.TOPIC_DOOR_COMMAND, CAR, 0);
+        byte[] close = DoorBus.doorCommand(CAR, false);
         System.out.println("   1. published the command on the bus: " + Arrays.toString(close) + "  (DOOR_COMMAND = close)");
         Thread.sleep(STEP_MS);
         send(close);
         System.out.println("   2. door side read the command from the bus");
         Thread.sleep(STEP_MS);
-        waitFor(() -> state == 3);                                           // CLOSING seen on the bus
+        waitFor(() -> state == 1);                                           // MOVING seen on the bus
         waitFor(() -> state == 0);
-        System.out.println("   4. read from the bus: DOOR_STATE = " + STATE[state] + "\n");
+        System.out.println("   4. read from the bus: DOOR_STATUS = " + STATE[state] + "\n");
         Thread.sleep(STEP_MS);
 
         //test 3: open
@@ -154,14 +152,14 @@ public class Main {
                         + ": click the Obstruction Sensor button the second the door starts closing, you got like 5 sec");
             }
             command(false);
-            closing = waitFor(() -> state == 3);
+            closing = waitFor(() -> state == 1);
             if (client) {
                 waitFor(() -> blocked == 1, 15000);
             } else {
                 Thread.sleep(HALF_WAY_MS);        // let the door close about half way so it is visible
                 twin.placeObjectInDoorway(true);
             }
-            reversed = waitFor(() -> state == 1 || state == 2, 3000);
+            reversed = waitFor(() -> state == 2, 8000);   // reopened: fully open again
             if (!reversed && client && attempt < 3) {
                 System.out.println("   Too slow, the door finished closing first. Clearing and trying again.");
                 sensor(false);
@@ -178,10 +176,10 @@ public class Main {
         //test 6: open while closing -> reverse
         pause(); System.out.println("TEST 6: open while closing, the door reverses");
         command(false);
-        check("door starts closing", waitFor(() -> state == 3));
+        check("door starts closing", waitFor(() -> state == 1));
         Thread.sleep(HALF_WAY_MS);        // let the door close about half way so it is visible
         command(true);
-        check("door reverses", waitFor(() -> state == 1 || state == 2));
+        check("door reverses", waitFor(() -> state == 2, 8000));
         check("door ends fully open", waitFor(() -> state == 2));
         System.out.println();
 
@@ -202,7 +200,7 @@ public class Main {
     }
 
     static void command(boolean open) throws java.io.IOException {
-        byte[] msg = DoorBus.encode(DoorBus.TOPIC_DOOR_COMMAND, CAR, open ? 1 : 0);
+        byte[] msg = DoorBus.doorCommand(CAR, open);
         System.out.println("   published the command on the bus: " + Arrays.toString(msg) + "  (" + (open ? "open" : "close") + ")");
         send(msg);
     }
