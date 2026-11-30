@@ -18,7 +18,7 @@
  */
 public class DoorManager {
 
-    /** What the door is doing. The order matches the values sent in DOOR_STATE (see DoorBus). */
+    /** What the door is doing. */
     public enum State { CLOSED, OPENING, OPEN, CLOSING }
 
     public static final double DEFAULT_HOLD_SEC = 10.0;
@@ -89,16 +89,16 @@ public class DoorManager {
 
     /**
      * Entry point for the bus layer: call this with every 8-byte message delivered
-     * for DOOR_COMMAND (topic 8). Body 1 = open, 0 = close. Messages for another
+     * for DOOR_COMMAND (topic 11). P1 = 1 open, 0 = close. Messages for another
      * car are ignored; subtopic 0 means all cars.
      */
     public void onMessage(byte[] message) {
         int sub = DoorBus.subtopic(message);
         if (sub != carId && sub != 0) return;
         if (DoorBus.topic(message) != DoorBus.TOPIC_DOOR_COMMAND) return;
-        long v = DoorBus.value(message);
-        if (v == 1) requestOpen();
-        else if (v == 0) requestClose();
+        int p1 = DoorBus.payload(message, 1);
+        if (p1 == 1) requestOpen();
+        else if (p1 == 0) requestClose();
     }
 
     /** Someone wants the door open (rules 3 and 4). */
@@ -172,8 +172,9 @@ public class DoorManager {
         if (send) { // outside the lock so the bus layer can never deadlock us
             DoorBus.Link l = link;
             if (l != null) {
-                l.send(DoorBus.encode(DoorBus.TOPIC_DOOR_STATE, carId, st));
-                l.send(DoorBus.encode(DoorBus.TOPIC_DOOR_OBSTRUCTION, carId, blocked));
+                // opening and closing both show as "not fully open, not fully closed"; the door has no weight sensor
+                l.send(DoorBus.doorStatus(carId, st == State.OPEN.ordinal(), st == State.CLOSED.ordinal(),
+                        blocked == 1, false));
             }
         }
     }

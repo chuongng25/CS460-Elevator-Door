@@ -13,11 +13,11 @@ import java.net.Socket;
  *   2. Asks the bus for new messages every few milliseconds (the T03 bus never
  *      pushes; a program only gets a message when it sends GET).
  *   3. Hands each message it receives to DoorManager.onMessage().
- *   4. Sends the manager's status messages (DOOR_STATE, DOOR_OBSTRUCTION) to the bus.
+ *   4. Sends the manager's status messages (DOOR_STATUS) to the bus.
  *
  * T03 bus requests are 8-byte messages whose first byte is the command:
- *   SUBSCRIBE [0x02][topic][0 0 0 0 0 subtopic]   no reply
- *   GET       [0x05][topic][0 0 0 0 0 subtopic]   reply: the oldest message, or [0x06]... if none
+ *   SUBSCRIBE [0xF1][topic][0 0 0 0 0 subtopic]   no reply
+ *   GET       [0xF3][topic][0 0 0 0 0 subtopic]   reply: the oldest message, or [0xF4]... if none
  * Any other message is a publish and is passed on to the other subscribers.
  * The bus never sends a program its own messages, and it keeps no history.
  */

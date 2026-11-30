@@ -170,29 +170,30 @@ public class DoorTest {
         m.attach(msg -> { synchronized (sent) { sent.add(msg); } });
         m.start();
 
-        m.onMessage(DoorBus.encode(DoorBus.TOPIC_DOOR_COMMAND, 1, 1));
+        m.onMessage(DoorBus.doorCommand(1, true));
         check("command for another car is ignored", door.openCalls == 0);
-        m.onMessage(DoorBus.encode(DoorBus.TOPIC_DOOR_STATE, 2, 1));
+        m.onMessage(DoorBus.doorStatus(2, true, false, false, false));
         check("other topics are ignored", door.openCalls == 0);
-        m.onMessage(DoorBus.encode(DoorBus.TOPIC_DOOR_COMMAND, 2, 1));
+        m.onMessage(DoorBus.doorCommand(2, true));
         check("open command for this car -> door opens", door.openCalls == 1);
 
         door.finishOpening();
-        check("DOOR_STATE=2 (open) is published for car 2", waitFor(() -> lastValue(sent, DoorBus.TOPIC_DOOR_STATE, 2) == 2, 1500));
+        check("DOOR_STATUS with the fully-open flag is published for car 2", waitFor(() -> lastPayload(sent, 2, 1) == 1, 1500));
         door.blocked = true;
-        check("DOOR_OBSTRUCTION=1 is published", waitFor(() -> lastValue(sent, DoorBus.TOPIC_DOOR_OBSTRUCTION, 2) == 1, 1500));
+        check("DOOR_STATUS with the obstructed flag is published", waitFor(() -> lastPayload(sent, 2, 3) == 1, 1500));
         door.blocked = false;
 
-        m.onMessage(DoorBus.encode(DoorBus.TOPIC_DOOR_COMMAND, 0, 0));
+        m.onMessage(DoorBus.doorCommand(0, false));
         check("subtopic 0 (all cars) is accepted: close", door.closeCalls == 1);
         m.stop();
     }
 
-    static long lastValue(List<byte[]> sent, int topic, int car) {
+    /** Payload byte n of the latest DOOR_STATUS sent for this car, or -1 if none was sent. */
+    static int lastPayload(List<byte[]> sent, int car, int n) {
         synchronized (sent) {
             for (int i = sent.size() - 1; i >= 0; i--) {
                 byte[] x = sent.get(i);
-                if (DoorBus.topic(x) == topic && DoorBus.subtopic(x) == car) return DoorBus.value(x);
+                if (DoorBus.topic(x) == DoorBus.TOPIC_DOOR_STATUS && DoorBus.subtopic(x) == car) return DoorBus.payload(x, n);
             }
         }
         return -1;
@@ -217,15 +218,17 @@ public class DoorTest {
 
         OutputStream out = s.getOutputStream();
         DataInputStream in = new DataInputStream(s.getInputStream());
-        out.write(DoorBus.encode(DoorBus.SUBSCRIBE, DoorBus.TOPIC_DOOR_STATE, 1));          // subscribe to door state
+        out.write(DoorBus.encode(DoorBus.SUBSCRIBE, DoorBus.TOPIC_DOOR_STATUS, 1));         // subscribe to door status
         int[] state = {-1};
         Thread t = new Thread(() -> {
             try {
                 while (true) {
-                    out.write(DoorBus.encode(DoorBus.GET, DoorBus.TOPIC_DOOR_STATE, 1));   // ask for news
+                    out.write(DoorBus.encode(DoorBus.GET, DoorBus.TOPIC_DOOR_STATUS, 1));  // ask for news
                     byte[] msg = new byte[DoorBus.SIZE];
                     in.readFully(msg);
-                    if (msg[0] != DoorBus.NO_MESSAGE) state[0] = (int) DoorBus.value(msg);
+                    if ((msg[0] & 0xFF) != DoorBus.NO_MESSAGE) {
+                        state[0] = DoorBus.payload(msg, 1) == 1 ? 2 : DoorBus.payload(msg, 2) == 1 ? 0 : 1;   // 0 closed, 1 moving, 2 open
+                    }
                     Thread.sleep(20);
                 }
             } catch (Exception ignored) { }
@@ -234,9 +237,9 @@ public class DoorTest {
         t.start();
 
         check("status arrives over the bus (CLOSED)", waitFor(() -> state[0] == 0, 3000));
-        out.write(DoorBus.encode(DoorBus.TOPIC_DOOR_COMMAND, 1, 1));            // open
+        out.write(DoorBus.doorCommand(1, true));                                // open
         check("OPEN command over the bus -> door OPEN", waitFor(() -> state[0] == 2, 12000));
-        out.write(DoorBus.encode(DoorBus.TOPIC_DOOR_COMMAND, 1, 0));            // close
+        out.write(DoorBus.doorCommand(1, false));                               // close
         check("CLOSE command over the bus -> door CLOSED", waitFor(() -> state[0] == 0, 12000));
 
         s.close();
