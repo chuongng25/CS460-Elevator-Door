@@ -108,12 +108,20 @@ Notes:
 - The manager only knows what `DoorApi` reports (fully open, fully closed, blocked), so it
   remembers which way it last sent the door to tell opening from closing.
 
-## 5. Control Center prototype
+## 5. Control Center
 
-From the repository root, run `make cc-compile` to build `control-center/src` and its
-shared `DoorBus.java` dependency into `out/control-center`. This build does not use JavaFX.
+The Control Center decides which elevator goes where. Run the Manager tests (no bus needed) from
+`control-center`:
 
-`ButtonSim` publishes test inputs and `CCDash` logs incoming events. There is no
-Control Center Manager or dispatch loop yet. The prototype uses the older bus
-request codes and project-local topic numbers; the current T03 protocol and
-message catalog are not yet supported.
+```
+make cctest
+```
+
+- `CCManager.java`: the Manager (fire mode, hall and cabin requests, picking an elevator, next stop).
+  It talks to the four objects only through the small interfaces inside it.
+- `ControlCenter.java`: Main, which creates the Manager and starts it.
+- `Fire`, `CabinCalls`, `FloorPanels`, `Elevators`: the four objects. Each one connects to the T03
+  Software Bus and uses the catalog topics.
+
+`make compile` builds all of `control-center/src` with JavaFX (the elevator panel window and its
+sounds) and Team 3's classes from `software-bus/src`.
