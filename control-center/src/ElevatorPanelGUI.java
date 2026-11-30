@@ -1,4 +1,3 @@
-import Panel.Direction;
 import javafx.animation.PauseTransition;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
