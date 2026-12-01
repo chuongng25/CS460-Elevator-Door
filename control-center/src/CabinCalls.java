@@ -1,6 +1,8 @@
 import Utilities.Message;
 import Utilities.Protocol;
 import Utilities.Topics;
+import javafx.application.Platform;
+import javafx.scene.Node;
 
 import java.io.*;
 import java.net.ConnectException;
@@ -125,7 +127,7 @@ public class CabinCalls
 		checkCabin(cabin);
 		checkFloor(floor);
 		lit[cabin][floor] = false;
-		gui[cabin].setFloorButtonStatus(floor,false);
+		runFx(() -> gui[cabin].setFloorButtonStatus(floor, false));
 		pendingCalls[cabin].remove(Integer.valueOf(floor));
 		publishClear(cabin,floor);
 	}
@@ -138,11 +140,13 @@ public class CabinCalls
 	{
 		for (int i = 1; i <= NUM_CARS; i++)
 		{
+			final int cabin = i;
 			pendingCalls[i].clear();
 			Arrays.fill(lit[i], false);
 			for (int j = 1; j <= NUM_FLOORS; j++)
 			{
-				gui[i].setFloorButtonStatus(j, false);
+				final int floor = j;
+				runFx(() -> gui[cabin].setFloorButtonStatus(floor, false));
 				publishClear(i,j);
 			}
 		}
@@ -174,6 +178,21 @@ public class CabinCalls
 	private boolean verifyFloor(int floor)
 	{
 		return floor >= MIN_FLOOR && floor <= MAX_FLOOR;
+	}
+
+	public Node getGui(int cabin)
+	{
+		checkCabin(cabin);
+		return gui[cabin].getView();
+	}
+
+	private static void runFx(Runnable action)
+	{
+		if (Platform.isFxApplicationThread()) {
+			action.run();
+		} else {
+			Platform.runLater(action);
+		}
 	}
 
 	/*
@@ -327,7 +346,7 @@ public class CabinCalls
 			return; // button already lit, repeat press adds nothing
 		}
 		lit[cabin][floor] = true;
-		gui[cabin].setFloorButtonStatus(floor, true);
+		runFx(() -> gui[cabin].setFloorButtonStatus(floor, true));
 		pendingCalls[cabin].add(floor);
 	}
 

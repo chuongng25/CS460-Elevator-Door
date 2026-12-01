@@ -29,6 +29,7 @@ public class DoorGUI extends Application {
     private static final double LEFT_CLOSED_X = 600;
     private static final double RIGHT_CLOSED_X = 800;
     private Button sillButton;
+    private Button overweightButton;
 
     private Rectangle doorRight;
     private Rectangle doorLeft;
@@ -54,6 +55,7 @@ public class DoorGUI extends Application {
 
         sillPlate.setFill(twin.isSillLoaded() ? Color.RED : Color.DIMGRAY);
         sillButton.setText(twin.isSillLoaded() ? "Obstruction Sensor: LOADED" : "Obstruction Sensor: clear");
+        overweightButton.setText(manager.isOverweight() ? "Overweight: LOADED" : "Overweight: clear");
     }
 
 
@@ -67,6 +69,10 @@ public class DoorGUI extends Application {
 
     private void toggleSill() {
         twin.setSillLoaded(!twin.isSillLoaded());
+    }
+
+    private void toggleOverweight() {
+        manager.setOverweight(!manager.isOverweight());
     }
 
     private void initialize(Scene scene, StackPane root) {
@@ -94,6 +100,14 @@ public class DoorGUI extends Application {
         sillButton.setTranslateY(150);
         root.getChildren().add(sillButton);
         sillButton.setOnAction(e -> toggleSill());
+
+        overweightButton = new Button("Overweight: clear");
+        overweightButton.setPrefSize(200, 25);
+        StackPane.setAlignment(overweightButton, Pos.TOP_LEFT);
+        overweightButton.setTranslateX(50);
+        overweightButton.setTranslateY(190);
+        root.getChildren().add(overweightButton);
+        overweightButton.setOnAction(e -> toggleOverweight());
 
         doorLeft = new Rectangle(200, 500);
         doorLeft.setFill(Color.SILVER);

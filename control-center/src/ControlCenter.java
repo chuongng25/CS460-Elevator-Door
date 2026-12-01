@@ -27,7 +27,10 @@ public class ControlCenter {
         FloorPanels floorPanels = new FloorPanels(host, port);
         Elevators elevators = new Elevators(host, port);
 
-        javafx.application.Platform.runLater(() -> new FloorPanelWindow(floorPanels).show());
+        javafx.application.Platform.runLater(() -> {
+            new FloorPanelWindow(floorPanels).show();
+            new CabinPanelWindow(cabinCalls).show();
+        });
         CCManager manager = start(fire, adapt(cabinCalls), floorPanels, elevators);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             manager.stop();
