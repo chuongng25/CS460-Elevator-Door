@@ -38,7 +38,7 @@ compile-manager:
 	@$(JAVAC) -d $(OUT) src/CCManager.java src/CCTest.java
 
 control: compile
-	@$(JAVA) $(JAVA_FLAGS) --module-path "$(JAVAFX_LIB)" --add-modules $(MODULES) -cp $(OUT) ControlCenter
+	@$(JAVA) $(JAVA_FLAGS) --module-path "$(JAVAFX_LIB)" --add-modules $(MODULES) -cp $(OUT):resources ControlCenter
 
 cctest: compile-manager
 	@$(JAVA) -cp $(OUT) CCTest

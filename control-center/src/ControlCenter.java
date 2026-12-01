@@ -23,6 +23,8 @@ public class ControlCenter {
 
         Fire fire = new Fire(host, port);
         CabinCalls cabinCalls = new CabinCalls(host, port);
+        // One window with the four cabin panels (clickable floor buttons and the key switch).
+        javafx.application.Platform.runLater(() -> new CabinPanelWindow(cabinCalls).show());
         FloorPanels floorPanels = new FloorPanels(host, port);
         Elevators elevators = new Elevators(host, port);
 
