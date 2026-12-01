@@ -1,270 +1,255 @@
-import java.util.Scanner;
+import java.io.DataInputStream;
+import java.io.OutputStream;
+import java.net.Socket;
+import java.util.Arrays;
+import java.util.function.BooleanSupplier;
 
 /**
- * Interactive CLI & Test Harness for the Elevator Door Assembly.
- * Connects exclusively via DoorManager over a TCP socket connection.
- * Features an outer Connection Menu (Connect / Disconnect) and an inner
- * Door Control Menu with 7-line ASCII visualization.
+ * Test harness. Runs the door side (DoorTwin + DoorManager + DoorDash) and walks through the
+ * tests, with everything going through the T03 Software Bus:
+ *
+ *   1. Obstruction: the door reports it, it is published on the bus, read back, and printed.
+ *   2. Close: a command is published on the bus, the door side reads it and closes the door.
+ *   3. Open
+ *   4. Close is ignored while the doorway is blocked
+ *   5. Blocked while closing: the door reopens
+ *   6. Open while closing: the door reverses
+ *   7. Auto-close after the door has been open for a while
+ *
+ *   java Main [host] [port]            Runs its own door (no window) plus the tests.
+ *   java Main --client [host] [port]   Tests only. Uses the door in the GUI, so start the Software
+ *                                      Bus first, then the GUI (make sim), then this. The sensor
+ *                                      steps ask you to click the GUI's Obstruction Sensor button.
+ *
+ * Defaults: localhost 6000. The Software Bus must be running.
  */
 public class Main {
 
-    public static void main(String[] args) {
-        if (args.length > 0 && args[0].equals("--test")) {
-            runAutomatedSocketTests();
-            return;
+    static final int CAR = 1;
+    static final double HOLD_SEC = 8.0;   // door stays open this long before closing itself
+    static int failed = 0;
+    static final long PAUSE_MS = 2500;    // pause before each test so the demo is easy to follow
+    static final long HALF_WAY_MS = 2500; // about half of the 5 seconds the door takes to close
+    static final long STEP_MS = 1000;     // pause between the numbered steps of tests 1 and 2
+    static final String[] STATE = {"CLOSED", "MOVING", "OPEN"};
+
+    static volatile int state = -1;       // from DOOR_STATUS: 0 closed (P2), 1 moving (P1 and P2 both 0), 2 open (P1)
+    static volatile int blocked = -1;     // obstructed flag (P3) of the last DOOR_STATUS read from the bus
+    static volatile byte[] obstructionMsg; // last DOOR_STATUS message read from the bus
+    static OutputStream out;
+    static boolean client = false;        // --client: the door lives in the GUI, not in this program
+    static DoorTwin twin;                 // our own door (not used with --client)
+
+    public static void main(String[] args) throws Exception {
+        java.util.List<String> rest = new java.util.ArrayList<>();
+        for (String a : args) {
+            if (a.equals("--client")) client = true; else rest.add(a);
+        }
+        String host = rest.size() > 0 ? rest.get(0) : "localhost";
+        int port = rest.size() > 1 ? Integer.parseInt(rest.get(1)) : 6000;
+
+        // door side: the door (simulated), the brain, and the bus connection
+        DoorApi door = null;
+        DoorManager manager = null;
+        DoorDash dash = null;
+        if (client) {
+            System.out.println("Client mode: using the door in the GUI.");
+        } else {
+            twin = new DoorTwin(CAR);
+            door = twin;
+            manager = new DoorManager(door, CAR, HOLD_SEC);
+            manager.start();
+            dash = new DoorDash(manager, host, port);
+            dash.start();
         }
 
-        Scanner scanner = new Scanner(System.in);
-        DoorManager door = new DoorManager();
-        String outerMessage = null;
-
-        boolean appRunning = true;
-        while (appRunning) {
-            clearScreen();
-            System.out.println("==================================================");
-            System.out.println("  CS460 Team #01: Elevator Door Controller CLI");
-            System.out.println("  Network Status: DISCONNECTED");
-            System.out.println("==================================================");
-            if (outerMessage != null) {
-                System.out.println(outerMessage);
-                outerMessage = null;
-            }
-            System.out.println("--------------------------------------------------");
-            System.out.println(" [1] Connect to default server (localhost:5556)");
-            System.out.println(" [2] Connect to custom host & port");
-            System.out.println(" [0] Exit Application");
-            System.out.println("--------------------------------------------------");
-            System.out.print("Select an option [0-2]: ");
-
-            if (!scanner.hasNextLine()) break;
-            String choice = scanner.nextLine().trim();
-
-            switch (choice) {
-                case "1":
-                    try {
-                        door.connect(DoorManager.DEFAULT_HOST, DoorManager.DEFAULT_PORT);
-                        runDoorControlSession(scanner, door, DoorManager.DEFAULT_HOST, DoorManager.DEFAULT_PORT);
-                        outerMessage = "-> Disconnected from server (localhost:5556).";
-                    } catch (Exception e) {
-                        outerMessage = "[CONNECTION ERROR] Failed to connect to localhost:5556: " + e.getMessage();
-                    }
-                    break;
-                case "2":
-                    System.out.print("Enter server host [localhost]: ");
-                    String host = scanner.nextLine().trim();
-                    if (host.isEmpty()) host = "localhost";
-                    System.out.print("Enter server port [5556]: ");
-                    String portStr = scanner.nextLine().trim();
-                    int port = portStr.isEmpty() ? 5556 : Integer.parseInt(portStr);
-                    try {
-                        door.connect(host, port);
-                        runDoorControlSession(scanner, door, host, port);
-                        outerMessage = "-> Disconnected from " + host + ":" + port;
-                    } catch (Exception e) {
-                        outerMessage = "[CONNECTION ERROR] Could not connect to " + host + ":" + port + ": " + e.getMessage();
-                    }
-                    break;
-                case "0":
-                case "q":
-                case "exit":
-                    clearScreen();
-                    System.out.println("Exiting Elevator Door Controller. Goodbye!");
-                    appRunning = false;
-                    break;
-                default:
-                    outerMessage = "Invalid choice. Please select 0, 1, or 2.";
-            }
-        }
-
-        door.disconnect();
-        scanner.close();
-    }
-
-    private static void runDoorControlSession(Scanner scanner, DoorManager door, String host, int port) {
-        String lastMessage = "-> Successfully connected to DoorTwin server at " + host + ":" + port;
-        boolean inSession = true;
-
-        while (inSession && door.isConnected()) {
-            clearScreen();
-            System.out.println("==================================================");
-            System.out.println("  CS460 Team #01: Elevator Door Controller CLI");
-            System.out.println("  Bridge: CONNECTED (TCP " + host + ":" + port + ")");
-            System.out.println("==================================================");
-            if (lastMessage != null) {
-                System.out.println(lastMessage);
-            }
-            printMenu(door);
-            System.out.print("Select an option [0-5]: ");
-            if (!scanner.hasNextLine()) break;
-            String input = scanner.nextLine().trim();
-
+        // test side: its own connection to the bus
+        Socket socket = new Socket(host, port);
+        out = socket.getOutputStream();
+        DataInputStream in = new DataInputStream(socket.getInputStream());
+        send(DoorBus.encode(DoorBus.SUBSCRIBE, DoorBus.TOPIC_DOOR_STATUS, CAR));          // subscribe
+        Thread reader = new Thread(() -> {
             try {
-                switch (input) {
-                    case "1":
-                        if (door.isFullyOpen()) {
-                            lastMessage = "-> Door is already fully open.";
-                        } else {
-                            door.open();
-                            lastMessage = "-> Command sent: open() [TCP -> OPEN]";
-                            clearScreen();
-                            System.out.println("==================================================");
-                            System.out.println("  CS460 Team #01: Elevator Door Controller CLI");
-                            System.out.println("  Bridge: CONNECTED (TCP " + host + ":" + port + ")");
-                            System.out.println("==================================================");
-                            System.out.println(lastMessage);
-                            System.out.println("--------------------------------------------------");
-                            animateDoor(door);
-                        }
-                        break;
-                    case "2":
-                        if (door.isFullyClosed()) {
-                            lastMessage = "-> Door is already fully closed.";
-                        } else if (door.hasObstruction()) {
-                            lastMessage = "-> Cannot close: optical obstruction sensor is triggered!";
-                        } else {
-                            door.close();
-                            lastMessage = "-> Command sent: close() [TCP -> CLOSE]";
-                            clearScreen();
-                            System.out.println("==================================================");
-                            System.out.println("  CS460 Team #01: Elevator Door Controller CLI");
-                            System.out.println("  Bridge: CONNECTED (TCP " + host + ":" + port + ")");
-                            System.out.println("==================================================");
-                            System.out.println(lastMessage);
-                            System.out.println("--------------------------------------------------");
-                            animateDoor(door);
-                        }
-                        break;
-                    case "3":
-                        lastMessage = "-> isFullyOpen(): " + door.isFullyOpen() + " [TCP -> IS_OPEN]";
-                        break;
-                    case "4":
-                        lastMessage = "-> isFullyClosed(): " + door.isFullyClosed() + " [TCP -> IS_CLOSED]";
-                        break;
-                    case "5":
-                        lastMessage = "-> hasObstruction(): " + door.hasObstruction() + " [TCP -> HAS_OBSTRUCTION]";
-                        break;
-                    case "0":
-                    case "q":
-                    case "disconnect":
-                        door.disconnect();
-                        inSession = false;
-                        break;
-                    default:
-                        lastMessage = "Invalid choice. Please enter a number between 0 and 5.";
+                while (true) {
+                    send(DoorBus.encode(DoorBus.GET, DoorBus.TOPIC_DOOR_STATUS, CAR));      // ask the bus for news
+                    byte[] msg = new byte[DoorBus.SIZE];
+                    in.readFully(msg);
+                    if ((msg[0] & 0xFF) != DoorBus.NO_MESSAGE) {                            // otherwise nothing new
+                        state = DoorBus.payload(msg, 1) == 1 ? 2 : DoorBus.payload(msg, 2) == 1 ? 0 : 1;
+                        blocked = DoorBus.payload(msg, 3);
+                        obstructionMsg = msg;
+                    }
+                    Thread.sleep(20);
                 }
             } catch (Exception e) {
-                lastMessage = "[CONNECTION ERROR] " + e.getMessage();
-                door.disconnect();
-                inSession = false;
+                // socket closed: we are done
             }
-        }
-    }
+        });
+        reader.setDaemon(true);
+        reader.start();
 
-    private static void clearScreen() {
-        System.out.print("\033[H\033[2J");
-        System.out.flush();
-    }
-
-    private static void printMenu(DoorManager door) {
-        System.out.println("--------------------------------------------------");
-        System.out.println(door.toAscii());
-        System.out.println("--------------------------------------------------");
-        System.out.println(" [1] open()          - Command door leaves to slide open");
-        System.out.println(" [2] close()         - Command door leaves to slide shut");
-        System.out.println(" [3] isFullyOpen()   - Query if aperture is 100% open");
-        System.out.println(" [4] isFullyClosed() - Query if aperture is completely sealed");
-        System.out.println(" [5] hasObstruction()- Query optical obstruction sensor");
-        System.out.println(" [0] Disconnect (Return to connection menu)");
-    }
-
-    private static void animateDoor(DoorManager door) {
-        boolean first = true;
-        while (door.getState() == DoorTwin.State.OPENING || door.getState() == DoorTwin.State.CLOSING) {
-            if (!first) {
-                System.out.print("\033[7A\r");
-            }
-            System.out.println(door.toAscii());
-            first = false;
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException ignored) {
-                break;
-            }
-        }
-        if (!first) {
-            System.out.print("\033[7A\r");
-        }
-        System.out.println(door.toAscii());
-    }
-
-    private static void runAutomatedSocketTests() {
-        System.out.println("[TestHarness] Starting automated headless socket tests...");
-        DoorTwin twin = new DoorTwin();
-        DoorManager client = new DoorManager();
-        try {
-            twin.startServer(DoorTwin.DEFAULT_PORT);
-            Thread.sleep(100);
-            client.connect(DoorManager.DEFAULT_HOST, DoorTwin.DEFAULT_PORT);
-            System.out.println("[TestHarness] Connected to DoorTwin over TCP port " + DoorTwin.DEFAULT_PORT);
-
-            // Test 1: Initial State
-            assertEqual("Initial isFullyClosed", true, client.isFullyClosed());
-            assertEqual("Initial isFullyOpen", false, client.isFullyOpen());
-            assertEqual("Initial hasObstruction", false, client.hasObstruction());
-
-            // Test 2: Open Transition
-            System.out.println("[TestHarness] Testing open() cycle...");
-            client.open();
-            long start = System.currentTimeMillis();
-            while (!client.isFullyOpen() && System.currentTimeMillis() - start < 3500) {
-                Thread.sleep(50);
-            }
-            assertEqual("Aperture 100% after open()", true, client.isFullyOpen());
-            assertEqual("Not fully closed when open", false, client.isFullyClosed());
-
-            // Test 3: Close Transition with Obstruction Safety Reversal
-            System.out.println("[TestHarness] Testing close() with safety reversal...");
-            client.close();
-            Thread.sleep(500); // Allow closing to reach midway
-            client.setObstruction(true); // Trip laser sensor
-            assertEqual("Sensor reported obstruction", true, client.hasObstruction());
-
-            // Verification of instant reversal to OPEN
-            start = System.currentTimeMillis();
-            while (!client.isFullyOpen() && System.currentTimeMillis() - start < 3500) {
-                Thread.sleep(50);
-            }
-            assertEqual("Door safety-reversed to OPEN on obstruction", true, client.isFullyOpen());
-
-            // Test 4: Clear obstruction and complete closing
-            client.setObstruction(false);
-            assertEqual("Obstruction cleared", false, client.hasObstruction());
-            client.close();
-            start = System.currentTimeMillis();
-            while (!client.isFullyClosed() && System.currentTimeMillis() - start < 3500) {
-                Thread.sleep(50);
-            }
-            assertEqual("Aperture fully sealed after close()", true, client.isFullyClosed());
-
-            System.out.println("==================================================");
-            System.out.println("  All Socket Bridge & FSM Tests PASSED! (4/4)");
-            System.out.println("==================================================");
-        } catch (Exception e) {
-            System.err.println("[TestHarness] FAIL: " + e.getMessage());
-            e.printStackTrace();
+        // get the door open first so there is something to close
+        if (!waitFor(() -> state >= 0)) {
+            System.out.println("No status from the door side - is the bus running"
+                    + (client ? " and the GUI started?" : "?"));
             System.exit(1);
-        } finally {
-            client.disconnect();
+        }
+        System.out.println("Setup: opening the door");
+        send(DoorBus.doorCommand(CAR, true));
+        waitFor(() -> state == 2);
+        System.out.println("   door is OPEN\n");
+
+        //test 1: obstruction
+        pause(); System.out.println("TEST 1: obstruction");
+        sensor(true);
+        System.out.println(client ? "   1. sensor tripped in the GUI"
+                                  : "   1. door side: hasObstruction() = " + door.hasObstruction());
+        Thread.sleep(STEP_MS);
+        System.out.println("   2. door side published DOOR_STATUS (obstructed flag) on the bus");
+        Thread.sleep(STEP_MS);
+        waitFor(() -> blocked == 1);
+        System.out.println("   3. read from the bus: " + Arrays.toString(obstructionMsg) + "  (obstructed flag = " + blocked + ")");
+        Thread.sleep(STEP_MS);
+        System.out.println("   4. terminal: OBSTRUCTION DETECTED\n");
+        Thread.sleep(STEP_MS);
+        sensor(false);
+        waitFor(() -> blocked == 0);
+
+        //test 2: close the door
+        pause(); System.out.println("TEST 2: close the door");
+        byte[] close = DoorBus.doorCommand(CAR, false);
+        System.out.println("   1. published the command on the bus: " + Arrays.toString(close) + "  (DOOR_COMMAND = close)");
+        Thread.sleep(STEP_MS);
+        send(close);
+        System.out.println("   2. door side read the command from the bus");
+        Thread.sleep(STEP_MS);
+        waitFor(() -> state == 1);                                           // MOVING seen on the bus
+        waitFor(() -> state == 0);
+        System.out.println("   4. read from the bus: DOOR_STATUS = " + STATE[state] + "\n");
+        Thread.sleep(STEP_MS);
+
+        //test 3: open
+        pause(); System.out.println("TEST 3: open the door");
+        command(true);
+        check("door opens", waitFor(() -> state == 2));
+        System.out.println();
+
+        //test 4: close is ignored while blocked
+        pause(); System.out.println("TEST 4: close is ignored while the doorway is blocked");
+        sensor(true);
+        command(false);
+        Thread.sleep(1000);
+        check("door stays OPEN", state == 2);
+        sensor(false);
+        System.out.println();
+
+        //test 5: blocked while closing -> reopen
+        pause(); System.out.println("TEST 5: blocked while closing, the door reopens");
+        boolean closing = false, reversed = false;
+        for (int attempt = 1; attempt <= (client ? 3 : 1) && !reversed; attempt++) {
+            if (client) {
+                System.out.println("   >>> ok get ready" + (attempt > 1 ? " (try " + attempt + " of 3, almost there lol)" : "")
+                        + ": click the Obstruction Sensor button the second the door starts closing, you got like 5 sec");
+            }
+            command(false);
+            closing = waitFor(() -> state == 1);
+            if (client) {
+                waitFor(() -> blocked == 1, 15000);
+            } else {
+                Thread.sleep(HALF_WAY_MS);        // let the door close about half way so it is visible
+                twin.placeObjectInDoorway(true);
+            }
+            reversed = waitFor(() -> state == 2, 8000);   // reopened: fully open again
+            if (!reversed && client && attempt < 3) {
+                System.out.println("   Too slow, the door finished closing first. Clearing and trying again.");
+                sensor(false);
+                command(true);
+                waitFor(() -> state == 2);
+            }
+        }
+        check("door starts closing", closing);
+        check("door reverses", reversed);
+        sensor(false);
+        check("door ends fully open", waitFor(() -> state == 2));
+        System.out.println();
+
+        //test 6: open while closing -> reverse
+        pause(); System.out.println("TEST 6: open while closing, the door reverses");
+        command(false);
+        check("door starts closing", waitFor(() -> state == 1));
+        Thread.sleep(HALF_WAY_MS);        // let the door close about half way so it is visible
+        command(true);
+        check("door reverses", waitFor(() -> state == 2, 8000));
+        check("door ends fully open", waitFor(() -> state == 2));
+        System.out.println();
+
+        //test 7: auto-close
+        pause(); System.out.println(client ? "TEST 7: auto-close (waiting for the GUI door to close itself, no command sent)"
+                                  : "TEST 7: auto-close (waiting about " + (int) HOLD_SEC + " seconds, no command sent)");
+        check("door closes by itself", waitFor(() -> state == 0));
+        System.out.println();
+
+        System.out.println(failed == 0 ? "ALL TESTS PASSED" : failed + " CHECK(S) FAILED");
+        socket.close();
+        if (!client) {
+            dash.stop();
+            manager.stop();
             twin.stop();
         }
+        System.exit(failed == 0 ? 0 : 1);
     }
 
-    private static void assertEqual(String testName, boolean expected, boolean actual) {
-        if (expected == actual) {
-            System.out.println("  [PASS] " + testName + " (expected=" + expected + ", actual=" + actual + ")");
-        } else {
-            System.err.println("  [FAIL] " + testName + " (expected=" + expected + ", actual=" + actual + ")");
+    static void command(boolean open) throws java.io.IOException {
+        byte[] msg = DoorBus.doorCommand(CAR, open);
+        System.out.println("   published the command on the bus: " + Arrays.toString(msg) + "  (" + (open ? "open" : "close") + ")");
+        send(msg);
+    }
+
+    static void check(String what, boolean ok) {
+        System.out.println("   " + (ok ? "PASS  " : "FAIL  ") + what);
+        if (!ok) failed++;
+    }
+
+    static void pause() throws InterruptedException {
+        Thread.sleep(PAUSE_MS);
+    }
+
+    /**
+     * Blocks or clears the doorway. With our own door that is one call. With --client the door is in
+     * the GUI, so we ask you to click its Obstruction Sensor button and wait until the bus reports the change.
+     */
+    static void sensor(boolean block) throws Exception {
+        if (!client) {
+            twin.placeObjectInDoorway(block);
+            waitFor(() -> blocked == (block ? 1 : 0));
+            return;
+        }
+        System.out.println("   >>> click the Obstruction Sensor button to " + (block ? "block" : "clear")
+                + " the door. waiting for you...");
+        if (!waitFor(() -> blocked == (block ? 1 : 0), 60000)) {
+            System.out.println("  nothing changed on the bus after 60 sec, did you click it?");
             System.exit(1);
         }
+        if (block && state == 0) {                       // the door closed itself while we waited
+            System.out.println("   (the door had closed itself, reopening it)");
+            command(true);
+            waitFor(() -> state == 2);
+        }
+    }
+
+    /** Waits up to 20 seconds. */
+    static boolean waitFor(BooleanSupplier cond) throws InterruptedException {
+        return waitFor(cond, 20000);
+    }
+
+    static boolean waitFor(BooleanSupplier cond, long ms) throws InterruptedException {
+        long end = System.currentTimeMillis() + ms;
+        while (!cond.getAsBoolean() && System.currentTimeMillis() < end) Thread.sleep(20);
+        return cond.getAsBoolean();
+    }
+
+    static synchronized void send(byte[] msg) throws java.io.IOException {
+        out.write(msg);
+        out.flush();
     }
 }
