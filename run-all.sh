@@ -18,6 +18,7 @@ java -cp "$BUILD/bus" SoftwareBus.SBMain 6000 &
 until nc -z localhost 6000; do sleep 0.5; done
 
 java "${MODS[@]}" -cp "$BUILD/door" DoorGUI &
+java -cp "$BUILD/door" DoorFleet localhost 6000 &
 java "${MODS[@]}" -cp "$BUILD/cc" ControlCenter localhost 6000 &
 java "${MODS[@]}" -cp "$BUILD/motion:$TEAMS/ElevatorMotion/resources" Main --bus=localhost:6000 &
 java "${MODS[@]}" -cp "$BUILD/screen:$TEAMS/Elevator_System_CMD/command-center/src/main/resources" commandcenter.Main --connect 127.0.0.1 6000 &
