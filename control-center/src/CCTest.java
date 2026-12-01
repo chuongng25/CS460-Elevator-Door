@@ -78,6 +78,20 @@ public class CCTest {
         public CCManager.Status getStatus(int elevator) {
             return status[elevator];
         }
+        public void openDoor(int elevator){
+            log.add("open " + elevator);
+            doorOpen[elevator] = true;
+        }
+
+        final boolean[] doorOpen = new boolean[CARS + 1];
+
+        public boolean isDoorClosed(int elevator) {
+            if (doorOpen[elevator]) {
+                doorOpen[elevator] = false;
+                return false;
+            }
+            return true;
+        }
     }
 
     static FakeFire fire = new FakeFire();

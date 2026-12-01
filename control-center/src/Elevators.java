@@ -41,6 +41,7 @@ public class Elevators implements CCManager.ElevatorsApi, AutoCloseable {
     private final boolean[] stopped = new boolean[CARS + 1];
     private final boolean[] obstructed = new boolean[CARS + 1];
     private final boolean[] overweight = new boolean[CARS + 1];
+    private final boolean[] doorClosed = new boolean[CARS + 1];
     private final boolean[] inService = new boolean[CARS + 1];
 
     public Elevators(String host, int port) throws IOException {
@@ -78,6 +79,15 @@ public class Elevators implements CCManager.ElevatorsApi, AutoCloseable {
     @Override
     public void service(int elevator, int floor) {
         publish(Message.service(elevator, floor));
+    }
+    public void openDoor(int elevator){
+        publish(Message.doorCommand(elevator, true));
+    }
+
+    public boolean isDoorClosed(int elevator) {
+        synchronized (stateLock) {
+            return doorClosed[elevator];
+        }
     }
 
     /** Sends the elevator to the floor and keeps the doors closed. */
@@ -120,6 +130,7 @@ public class Elevators implements CCManager.ElevatorsApi, AutoCloseable {
                         synchronized (stateLock) {
                             obstructed[car] = m.flag(3);
                             overweight[car] = m.flag(4);
+                            doorClosed[car] = m.flag(2);
                         }
                     }
                     while ((m = get(Topics.ELEVATOR_COMMAND, car)) != null) {

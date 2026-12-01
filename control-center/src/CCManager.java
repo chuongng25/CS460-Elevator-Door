@@ -37,7 +37,9 @@ public class CCManager {
 
     public interface ElevatorsApi {
         void service(int elevator, int floor);     // go to the floor and open the doors
-        Status getStatus(int elevator);            // the latest the elevator has reported
+        Status getStatus(int elevator);
+        void openDoor(int elevator);
+        boolean isDoorClosed(int elevator);            // the latest the elevator has reported
     }
 
     // ---- the Manager ----
@@ -63,6 +65,9 @@ public class CCManager {
     private final List<List<Stop>> stops = new ArrayList<>();   // each elevator's list (index 1..CARS)
     private final int[] target = new int[CARS + 1];             // the stop last sent to each elevator, 0 = none
     private final int[] direction = new int[CARS + 1];
+    private final boolean[] doorWait = new boolean[CARS + 1];
+    private final boolean[] doorSeenOpen = new boolean[CARS + 1];
+    private final long[] doorWaitStart = new long[CARS + 1];
     private final List<HallRequest> waiting = new ArrayList<>(); // hall requests no elevator could take yet
     private boolean inFireMode;
     private volatile boolean running;
@@ -174,6 +179,10 @@ public class CCManager {
         Stop arrived = findStop(car, target[car]);
         stops.get(car).remove(arrived);
         target[car] = 0;
+        elevators.openDoor(car);
+        doorWait[car] = true;
+        doorSeenOpen[car] = false;
+        doorWaitStart[car] = System.currentTimeMillis();
         if (arrived.cabin) {
             cabinCalls.resetButton(car, arrived.floor);
         }
@@ -206,13 +215,21 @@ public class CCManager {
 
     // if the elevator is available and not on its way to a stop, send it the next stop by the sweep rule
     public synchronized void sendElevator(int car) {
+        if (doorWait[car]) {
+            if (!elevators.isDoorClosed(car)) {
+                doorSeenOpen[car] = true;
+            } else if (doorSeenOpen[car] || System.currentTimeMillis() - doorWaitStart[car] > 3000) {
+                doorWait[car] = false;
+            }
+            if (doorWait[car]) {
+                return;
+            }
+        }
         Status status = elevators.getStatus(car);
         if (target[car] != 0 || stops.get(car).isEmpty() || !status.inService()
                 || status.obstructed() || status.overweight()) {
             return;
         }
-        // Sweep rule: keep going the same way to the nearest stop; when there is none, turn round.
-        // An elevator with no direction yet takes the nearest stop.
         int floor = status.floor();
         Stop next = nearestStop(car, floor, direction[car]);
         if (next == null) {
