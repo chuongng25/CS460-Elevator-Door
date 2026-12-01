@@ -20,12 +20,14 @@ public class ControlCenter {
 
         // The cabin panels are JavaFX controls, so the JavaFX toolkit has to be running first.
         javafx.application.Platform.startup(() -> { });
+        javafx.application.Platform.setImplicitExit(false);
 
         Fire fire = new Fire(host, port);
         CabinCalls cabinCalls = new CabinCalls(host, port);
         FloorPanels floorPanels = new FloorPanels(host, port);
         Elevators elevators = new Elevators(host, port);
 
+        javafx.application.Platform.runLater(() -> new FloorPanelWindow(floorPanels).show());
         CCManager manager = start(fire, adapt(cabinCalls), floorPanels, elevators);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             manager.stop();
