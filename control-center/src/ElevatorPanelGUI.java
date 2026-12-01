@@ -76,6 +76,7 @@ final class ElevatorPanelGUI {
 	private final Button downIndicator;
 	private final ImageView keyImage = new ImageView();
 	private final StackPane keyContainer = new StackPane(keyImage);
+	private final Label keyFallback = new Label("KEY");
 	private final ImageView buzzerImage = new ImageView();
 	private final Map<Integer, Button> floorButtons = new LinkedHashMap<>();
 	private final VBox view = new VBox();
@@ -141,6 +142,12 @@ final class ElevatorPanelGUI {
 	void setKeyInserted(boolean inserted) {
 		keyInserted = inserted;
 		setControlImage(keyImage, inserted ? KEY_ON : KEY_OFF);
+		if (keyImage.getImage() == null) {
+			keyContainer.setStyle(inserted
+					? "-fx-background-color: #ffdddd; -fx-border-color: #ff2020; -fx-border-width: 2; -fx-border-radius: 4; -fx-cursor: hand;"
+					: "-fx-background-color: #f4f4f4; -fx-border-color: #232323; -fx-border-width: 1; -fx-cursor: hand;");
+			return;
+		}
 		keyContainer.setStyle(inserted ? """
                   -fx-border-color: #ff2020;
                   -fx-border-width: 2;
@@ -214,6 +221,11 @@ final class ElevatorPanelGUI {
 		keyContainer.setMinSize(58, 48);
 		keyContainer.setMaxSize(58, 48);
 		configureImageControl(keyImage, KEY_OFF);
+		if (keyImage.getImage() == null) {
+			keyFallback.setStyle("-fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: #111111;");
+			keyContainer.getChildren().add(keyFallback);
+			keyContainer.setStyle("-fx-background-color: #f4f4f4; -fx-border-color: #232323; -fx-border-width: 1; -fx-cursor: hand;");
+		}
 		configureImageControl(buzzerImage, BUZZER_OFF);
 		keyContainer.setOnMouseClicked(event -> keyHandler.accept(!keyInserted));
 		buzzerImage.setOnMouseClicked(event -> buzzerHandler.accept(!buzzerActive));

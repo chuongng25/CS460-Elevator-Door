@@ -7,6 +7,7 @@ import javafx.scene.control.Label;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
+import javafx.stage.Screen;
 import javafx.stage.Stage;
 
 // JavaFX window for the 10 hallway floor panels, fire alarm toggle, and live car positions.
@@ -94,6 +95,9 @@ public class FloorPanelWindow implements FloorPanels.Listener {
         stage.setTitle("Hallway Floor Panels");
         stage.setScene(new Scene(root));
         stage.setResizable(false);
+        var bounds = Screen.getPrimary().getVisualBounds();
+        stage.setX(bounds.getMinX() + 16);
+        stage.setY(bounds.getMinY() + 16);
 
         floorPanels.setListener(this);
     }

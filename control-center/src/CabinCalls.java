@@ -143,6 +143,8 @@ public class CabinCalls
 			final int cabin = i;
 			pendingCalls[i].clear();
 			Arrays.fill(lit[i], false);
+			keyInserted[i] = false;
+			runFx(() -> gui[cabin].setKeyInserted(false));
 			for (int j = 1; j <= NUM_FLOORS; j++)
 			{
 				final int floor = j;
@@ -223,7 +225,8 @@ public class CabinCalls
 	{
 		checkCabin(cabin);
 		keyInserted[cabin] = inserted;
-		gui[cabin].setKeyInserted(inserted);
+		runFx(() -> gui[cabin].setKeyInserted(inserted));
+		publish(Message.key(cabin, inserted));
 	}
 
 	/**

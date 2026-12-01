@@ -1,12 +1,15 @@
 import javafx.animation.AnimationTimer;
 import javafx.application.Application;
 import javafx.geometry.Pos;
+import javafx.scene.Group;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Rectangle;
+import javafx.scene.transform.Scale;
+import javafx.stage.Screen;
 import javafx.stage.Stage;
 import java.io.IOException;
 import javafx.scene.shape.Circle;
@@ -167,7 +170,10 @@ public class DoorGUI extends Application {
             System.out.println(ex.getMessage());
         }
         StackPane root = new StackPane();
-        Scene scene = new Scene(root, 1200, 800);
+        root.setPrefSize(1200, 800);
+        double scale = 0.52;
+        root.getTransforms().add(new Scale(scale, scale, 0, 0));
+        Scene scene = new Scene(new Group(root), 1200 * scale, 800 * scale);
         initialize(scene, root);
         //redraw from the twin's real position every frame
         new AnimationTimer() {
@@ -177,6 +183,12 @@ public class DoorGUI extends Application {
         }.start();
         primaryStage.setTitle("Elevator Door");
         primaryStage.setScene(scene);
+        primaryStage.setResizable(false);
+        primaryStage.setOnShown(e -> {
+            var bounds = Screen.getPrimary().getVisualBounds();
+            primaryStage.setX(bounds.getMinX() + 16);
+            primaryStage.setY(Math.max(bounds.getMinY(), bounds.getMaxY() - primaryStage.getHeight() - 16));
+        });
         primaryStage.setOnHidden(e -> {
             dash.stop();
             manager.stop();

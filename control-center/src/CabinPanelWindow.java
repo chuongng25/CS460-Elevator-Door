@@ -1,6 +1,7 @@
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.layout.HBox;
+import javafx.stage.Screen;
 import javafx.stage.Stage;
 
 /**
@@ -24,6 +25,11 @@ public class CabinPanelWindow {
         stage.setTitle(HEADER);
         stage.setScene(new Scene(panel));
         stage.setResizable(false);
+        stage.setOnShown(e -> {
+            var bounds = Screen.getPrimary().getVisualBounds();
+            stage.setX(Math.max(bounds.getMinX(), bounds.getMaxX() - stage.getWidth() - 16));
+            stage.setY(bounds.getMinY() + 16);
+        });
     }
 
     public void show() {

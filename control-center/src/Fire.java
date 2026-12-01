@@ -68,7 +68,14 @@ public class Fire implements CCManager.FireAlarmApi, AutoCloseable {
             while (!closed) {
                 Message m;
                 while ((m = get()) != null) {
-                    fireActive = m.flag(1);
+                    boolean next = m.flag(1);
+                    if (fireActive && !next) {
+                        for (int car = 1; car <= CCManager.CARS; car++) {
+                            Protocol.writeMessage(out, Message.key(car, true));
+                        }
+                        Thread.sleep(40);
+                    }
+                    fireActive = next;
                 }
                 Thread.sleep(POLL_MS);
             }
