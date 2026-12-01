@@ -127,7 +127,7 @@ public class CabinCalls
 		checkCabin(cabin);
 		checkFloor(floor);
 		lit[cabin][floor] = false;
-		fx(() -> gui[cabin].setFloorButtonStatus(floor, false));
+		runFx(() -> gui[cabin].setFloorButtonStatus(floor, false));
 		pendingCalls[cabin].remove(Integer.valueOf(floor));
 		publishClear(cabin,floor);
 	}
@@ -140,12 +140,13 @@ public class CabinCalls
 	{
 		for (int i = 1; i <= NUM_CARS; i++)
 		{
+			final int cabin = i;
 			pendingCalls[i].clear();
 			Arrays.fill(lit[i], false);
 			for (int j = 1; j <= NUM_FLOORS; j++)
 			{
-				final int car = i, fl = j;
-				fx(() -> gui[car].setFloorButtonStatus(fl, false));
+				final int floor = j;
+				runFx(() -> gui[cabin].setFloorButtonStatus(floor, false));
 				publishClear(i,j);
 			}
 		}
@@ -179,36 +180,24 @@ public class CabinCalls
 		return floor >= MIN_FLOOR && floor <= MAX_FLOOR;
 	}
 
-	/*
-	 * T02 Passenger Facing Devices- Elevator Panel Code
-	 */
-
-	/**
-	 * Panel controls may only be changed on the JavaFX thread. The bus thread and the Manager call in from
-	 * other threads, so every panel change goes through here.
-	 */
-	private static void fx(Runnable change)
-	{
-		if (Platform.isFxApplicationThread())
-		{
-			change.run();
-		}
-		else
-		{
-			Platform.runLater(change);
-		}
-	}
-
-	/**
-	 * The elevator panel of one cabin, so a window can show it (see CabinPanelWindow).
-	 * @param cabin - cabin number 1-4
-	 * @return - the panel to put in a scene
-	 */
 	public Node getGui(int cabin)
 	{
 		checkCabin(cabin);
 		return gui[cabin].getView();
 	}
+
+	private static void runFx(Runnable action)
+	{
+		if (Platform.isFxApplicationThread()) {
+			action.run();
+		} else {
+			Platform.runLater(action);
+		}
+	}
+
+	/*
+	 * T02 Passenger Facing Devices- Elevator Panel Code
+	 */
 
 	/**
 	 * From T02 Elevator Panel
@@ -234,7 +223,7 @@ public class CabinCalls
 	{
 		checkCabin(cabin);
 		keyInserted[cabin] = inserted;
-		fx(() -> gui[cabin].setKeyInserted(inserted));
+		gui[cabin].setKeyInserted(inserted);
 	}
 
 	/**
@@ -246,7 +235,7 @@ public class CabinCalls
 	{
 		checkCabin(cabin);
 		SoundEffects.playDing();
-		fx(() -> gui[cabin].flashBuzzerImage());
+		gui[cabin].flashBuzzerImage();
 	}
 
 	/**
@@ -261,7 +250,7 @@ public class CabinCalls
 
 		buzzerOn[cabin] = true;
 		SoundEffects.startBuzzer();
-		fx(() -> gui[cabin].setBuzzerActive(true));
+		gui[cabin].setBuzzerActive(true);
 	}
 
 	/**
@@ -276,7 +265,7 @@ public class CabinCalls
 
 		buzzerOn[cabin] = false;
 		SoundEffects.stopBuzzer();
-		fx(() -> gui[cabin].setBuzzerActive(false));
+		gui[cabin].setBuzzerActive(false);
 	}
 
 	/**
@@ -301,7 +290,7 @@ public class CabinCalls
 	{
 		checkCabin(cabin);
 		checkFloor(newFloor);
-		fx(() -> gui[cabin].updateFloorDisplay(newFloor));
+		gui[cabin].updateFloorDisplay(newFloor);
 	}
 
 	/**
@@ -313,8 +302,7 @@ public class CabinCalls
 	public void updateDirDisplay(int cabin, Direction newDirection)
 	{
 		checkCabin(cabin);
-		Objects.requireNonNull(newDirection, "Direction cannot be null.");
-		fx(() -> gui[cabin].setDirection(newDirection));
+		gui[cabin].setDirection(Objects.requireNonNull(newDirection, "Direction cannot be null."));
 	}
 
 	/**
@@ -358,7 +346,7 @@ public class CabinCalls
 			return; // button already lit, repeat press adds nothing
 		}
 		lit[cabin][floor] = true;
-		fx(() -> gui[cabin].setFloorButtonStatus(floor, true));
+		runFx(() -> gui[cabin].setFloorButtonStatus(floor, true));
 		pendingCalls[cabin].add(floor);
 	}
 

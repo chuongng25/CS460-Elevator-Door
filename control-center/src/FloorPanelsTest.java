@@ -34,17 +34,47 @@ public class FloorPanelsTest {
             bus.setDaemon(true);
             bus.start();
 
+            List<String> events = new ArrayList<>();
             try (FloorPanels fp = new FloorPanels("127.0.0.1", server.getLocalPort())) {
+                fp.setListener(new FloorPanels.Listener() {
+                    @Override
+                    public void onButtonChanged(int floor, CCManager.Direction dir, boolean lit) {
+                        events.add("btn:" + floor + ":" + dir + ":" + lit);
+                    }
+
+                    @Override
+                    public void onFireChanged(boolean active) {
+                        events.add("fire:" + active);
+                    }
+
+                    @Override
+                    public void onCarStatusChanged(int car, int floor, int dir, boolean stopped) {
+                        events.add("car:" + car + ":" + floor + ":" + dir + ":" + stopped);
+                    }
+                });
+
                 List<CCManager.HallRequest> reqs = fp.getNewRequests();
                 check("drains valid UP_CALL and DOWN_CALL and ignores out-of-range floor",
                         reqs.equals(List.of(
                                 new CCManager.HallRequest(3, CCManager.Direction.UP),
                                 new CCManager.HallRequest(7, CCManager.Direction.DOWN))));
+                check("bus requests light buttons on listener",
+                        events.contains("btn:3:UP:true") && events.contains("btn:7:DOWN:true"));
                 check("second getNewRequests is empty when bus has no new calls",
                         fp.getNewRequests().isEmpty());
 
+                fp.pressFloor(5, CCManager.Direction.UP);
+                check("local pressFloor queues HallRequest for CCManager",
+                        fp.getNewRequests().equals(List.of(new CCManager.HallRequest(5, CCManager.Direction.UP))));
+                fp.setFire(true);
+                check("setFire updates fireActive state and notifies listener",
+                        fp.isFireActive() && events.contains("fire:true"));
+                fp.setFire(false);
+
                 fp.resetFloor(3, CCManager.Direction.UP);
                 fp.resetFloor(7, CCManager.Direction.DOWN);
+                check("resetFloor turns off button light on listener",
+                        events.contains("btn:3:UP:false") && events.contains("btn:7:DOWN:false"));
                 fp.resetAll();
             }
             bus.join(1000);
@@ -57,6 +87,10 @@ public class FloorPanelsTest {
                             && contains(received, new byte[]{17, 0, 7, 2, 0, 0, 0, 0}));
             int clearBothCount = countTopic(received, 17, 3);
             check("resetAll sends CLEAR_REQUEST DIR_BOTH for all 10 floors", clearBothCount == 10);
+            check("pressFloor publishes UP_CALL (5) and setFire publishes FIRE (1)",
+                    contains(received, new byte[]{5, 0, 5, 0, 0, 0, 0, 0})
+                            && contains(received, new byte[]{1, 0, 1, 0, 0, 0, 0, 0})
+                            && contains(received, new byte[]{1, 0, 0, 0, 0, 0, 0, 0}));
         }
         System.out.println(failures == 0 ? "\nALL PASSED" : "\n" + failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);

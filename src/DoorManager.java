@@ -36,6 +36,8 @@ public class DoorManager {
     private volatile DoorBus.Link link;
     private int lastState = -1;
     private int lastBlocked = -1;
+    private int lastOverweight = -1;
+    private boolean overweight = false;
     private long lastSendMs = 0;
 
     private volatile boolean running = false;
@@ -81,10 +83,19 @@ public class DoorManager {
         this.link = link;
         lastState = -1; // forces a fresh status message on the next tick
         lastBlocked = -1;
+        lastOverweight = -1;
     }
 
     public void detach() {
         this.link = null;
+    }
+
+    public synchronized void setOverweight(boolean overweight) {
+        this.overweight = overweight;
+    }
+
+    public synchronized boolean isOverweight() {
+        return overweight;
     }
 
     /**
@@ -135,6 +146,7 @@ public class DoorManager {
     private void tick() {
         int st;
         int blocked;
+        int ow;
         boolean send;
         synchronized (this) {
             long now = System.currentTimeMillis();
@@ -161,20 +173,21 @@ public class DoorManager {
 
             st = s.ordinal();
             blocked = isBlocked ? 1 : 0;
-            boolean changed = st != lastState || blocked != lastBlocked;
+            ow = overweight ? 1 : 0;
+            boolean changed = st != lastState || blocked != lastBlocked || ow != lastOverweight;
             send = link != null && (changed || now - lastSendMs >= RESEND_STATUS_MS);
             if (send) {
                 lastState = st;
                 lastBlocked = blocked;
+                lastOverweight = ow;
                 lastSendMs = now;
             }
         }
         if (send) { // outside the lock so the bus layer can never deadlock us
             DoorBus.Link l = link;
             if (l != null) {
-                // opening and closing both show as "not fully open, not fully closed"; the door has no weight sensor
                 l.send(DoorBus.doorStatus(carId, st == State.OPEN.ordinal(), st == State.CLOSED.ordinal(),
-                        blocked == 1, false));
+                        blocked == 1, ow == 1));
             }
         }
     }

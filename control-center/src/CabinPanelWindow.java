@@ -4,57 +4,33 @@ import javafx.scene.layout.HBox;
 import javafx.stage.Stage;
 
 /**
- * A class that displays one window showing the cabin panels for all 4 elevator
- * cars side by side.
- * The elevator panels GUI was provided by T02
- * -a passenger facing floor button lgiths it and CabinCalls publishes CABIN_CALL
- * to the bus
- * - a press from another device on the bus will light the button as well
- * - the light will reset to dark when CabinCalls.reset(cabin,floor) is called,
- * which is when the car arrives,
+ * Displays one window showing the cabin panels for all 4 elevator cars side by side.
  */
-public class CabinPanelWindow
-{
-	private static final String header = "Elevator Cabin Panels";
-	private static final double spacer = 12;
-	private final Stage stage;
+public class CabinPanelWindow {
+    private static final String HEADER = "Elevator Cabin Panels";
+    private static final double SPACER = 12;
+    private final Stage stage;
 
-	/**
-	 * Window is composed of 4 seperate ElevatorPanelGUI's (T02)
-	 * THere will be one per elevator.
-	 * @param cabinCalls - supplies one panel for each cabin.
-	 */
-	public CabinPanelWindow(CabinCalls cabinCalls)
-	{
-		HBox panel = new HBox(spacer);
+    public CabinPanelWindow(CabinCalls cabinCalls) {
+        HBox panel = new HBox(SPACER);
+        panel.setPadding(new Insets(SPACER));
+        panel.setStyle("-fx-background-color: #b8b8b8;");
 
-		panel.setPadding(new Insets(spacer));
-		panel.setStyle("-fx-background-color: #b8b8b8;");
+        for (int i = 1; i <= CabinCalls.NUM_CARS; i++) {
+            panel.getChildren().add(cabinCalls.getGui(i));
+        }
 
-		for (int i = 1; i <= cabinCalls.NUM_CARS; i++) {
-			panel.getChildren().add(cabinCalls.getGui(i));
-		}
+        stage = new Stage();
+        stage.setTitle(HEADER);
+        stage.setScene(new Scene(panel));
+        stage.setResizable(false);
+    }
 
-		stage = new Stage();
-		stage.setTitle(header);
-		stage.setScene(new Scene(panel));
-		stage.setResizable(false);
-	}
+    public void show() {
+        stage.show();
+    }
 
-	/**
-	 * Call to show the window.
-	 */
-	public void show()
-	{
-		stage.show();
-	}
-
-	/**
-	 * call to hide the window.
-	 */
-	public void hide()
-	{
-		stage.hide();
-	}
-
+    public void hide() {
+        stage.hide();
+    }
 }

@@ -182,6 +182,9 @@ public class DoorTest {
         door.blocked = true;
         check("DOOR_STATUS with the obstructed flag is published", waitFor(() -> lastPayload(sent, 2, 3) == 1, 1500));
         door.blocked = false;
+        m.setOverweight(true);
+        check("DOOR_STATUS with the overweight flag is published", waitFor(() -> lastPayload(sent, 2, 4) == 1, 1500));
+        m.setOverweight(false);
 
         m.onMessage(DoorBus.doorCommand(0, false));
         check("subtopic 0 (all cars) is accepted: close", door.closeCalls == 1);

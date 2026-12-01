@@ -278,15 +278,16 @@ final class ElevatorPanelGUI {
 	/** set the image for an arrow */
 	private void setArrowGraphic(Button button, String imagePath) {
 		ImageView arrowImage = createImage(imagePath, 28, 28);
-		button.setText("");
+		button.setText(arrowImage == null ? (imagePath.contains("up") ? "▲" : "▼") : "");
 		button.setGraphic(arrowImage);
 	}
 
 	/** set the image for the floor button */
 	private void setFloorButtonGraphic(Button button, int floor, boolean lit) {
 		String imagePath = lit ? FLOOR_BUTTON_ON.formatted(floor) : FLOOR_BUTTON_OFF.formatted(floor);
-		button.setText("");
-		button.setGraphic(createImage(imagePath, 46, 36));
+		ImageView img = createImage(imagePath, 46, 36);
+		button.setText(img == null ? String.valueOf(floor) : "");
+		button.setGraphic(img);
 	}
 
 	/** create an image from a path */
