@@ -1,5 +1,6 @@
 # Control Center. Start the T03 bus first (SBMain 6000), then:
 #   make cctest     run the Manager tests (no bus, no JavaFX needed)
+#   make drive STEPS="up:5 wait:30"   press buttons on a running bus (see src/Drive.java)
 #   make control    run the Control Center (needs every object to compile)
 # It reuses the message format from ../src/DoorBus.java and Team 3's classes in ../software-bus/src.
 JAVA_HOME ?= $(firstword $(wildcard \
@@ -24,7 +25,7 @@ JAVAFX_LIB ?= $(firstword $(wildcard \
     /usr/share/openjfx/lib \
 ))
 
-.PHONY: compile compile-manager control cctest clean
+.PHONY: compile compile-manager control cctest drive clean
 
 # Everything in src/ (needs JavaFX for the elevator panel and Team 3's classes from software-bus)
 compile:
@@ -41,6 +42,10 @@ control: compile
 
 cctest: compile-manager
 	@$(JAVA) -cp $(OUT) CCTest
+
+# presses buttons on a running bus, e.g.  make drive STEPS="up:5 wait:30"  (PORT=6000 by default)
+drive: compile
+	@$(JAVA) -cp $(OUT) Drive $(or $(PORT),6000) $(STEPS)
 
 clean:
 	@python3 -c "import shutil; shutil.rmtree('$(OUT)', ignore_errors=True)"
